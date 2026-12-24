@@ -110,10 +110,7 @@ entry superseded and keep its reasoning.
   unnecessary: the consent page renders with it off.
 - **Scope:** `slack-app-manifest.yaml`, `slack-app-manifest.json`
 - **Evidence:** PR #4; comment in `slack-app-manifest.yaml`
-- **Status:** active, but disputed by issue #12 (open). With the setting off, the
-  reporter's consent page rendered but the token exchange failed with
-  `oauth: bad_client_secret`, and opting in fixed it. Test a complete sign-in on a
-  new app before relying on this entry.
+- **Status:** superseded by 2026-12-24
 
 ## 2026-08-20 — Save a refreshed token before using it
 
@@ -172,4 +169,17 @@ entry superseded and keep its reasoning.
 - **Scope:** `internal/app/live.go` (poll intervals, `boundedRotation`)
 - **Evidence:** commit 8707d57 (DMs); PR #10 (channels);
   `TestPollBudgetFitsSlackTier3`
+- **Status:** active
+
+## 2026-12-24 — The manifest turns PKCE on
+
+- **Decision:** Enable `oauth_config.pkce_enabled` in the manifests.
+- **Why:** Slack's PKCE guide says redirects to localhost "are treated as desktop
+  redirects if the app has opted into PKCE. If the app has never enabled PKCE,
+  they will be treated like a server redirect." A server redirect needs a client
+  secret, which slack-tui never sends. The consent page rendering with PKCE off
+  was mistaken for proof the setting did not matter; the token exchange is the
+  step that fails.
+- **Scope:** `slack-app-manifest.json`, `slack-app-manifest.yaml`, `README.md`
+- **Evidence:** issue #12; https://docs.slack.dev/authentication/using-pkce/
 - **Status:** active

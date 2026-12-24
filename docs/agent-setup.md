@@ -130,6 +130,7 @@ redirect — so both are copied by hand from the app's admin page:
 |---|---|
 | `no Slack app configured` | No client ID. Steps 2–3. |
 | `redirect_uri did not match` | The app's Redirect URLs are missing a port. All five of `http://localhost:9899…9903/callback` must be registered — re-paste the manifest. |
+| `bad_client_secret` | An app created before this fix has PKCE off. At api.slack.com/apps → the app → OAuth & Permissions → Proof Key for Code Exchange (PKCE) → Opt In, then run `slack-tui login`. This is a one-way switch. |
 | `Must use PKCE to redirect to a non-web URI` | An old slack-tui. Upgrade; current versions always send PKCE. |
 | `Bot scopes are not allowed…` | Same — upgrade. Bot tokens are never obtainable this way. |
 | `no free loopback port in 9899–9903` | Something holds all five; usually a previous `slack-tui login` still running. |

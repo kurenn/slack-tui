@@ -24,11 +24,9 @@
 # by hand, exactly like the app-level token in step 3. Both go in the onboarding
 # token form or SLACK_BOT_TOKEN / SLACK_APP_TOKEN.
 #
-# There is deliberately no `pkce_enabled: true` here. The setting is a one-way
-# switch (it cannot be turned off without contacting Slack support), and it
-# proved unnecessary: a PKCE sign-in against an app with the setting OFF renders
-# the consent page normally, so the wire protocol is what Slack enforces, not
-# the app toggle.
+# PKCE is enabled because without it Slack treats localhost as a server redirect
+# and the token exchange fails with bad_client_secret. This is a one-way switch;
+# turning it off requires contacting Slack support.
 
 display_information:
   name: slack-tui
@@ -41,6 +39,7 @@ features:
     always_online: false
 
 oauth_config:
+  pkce_enabled: true
   # Loopback targets for `slack-tui login`. It binds the first free port in this
   # range, so all of them must be registered — Slack matches the redirect URL by
   # prefix, and the port is part of that prefix.

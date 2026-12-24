@@ -5,6 +5,10 @@ macOS/Linux/Windows plus a Homebrew formula via goreleaser.
 
 ## Unreleased
 
+- **Browser sign-in works for new apps** — the manifest opts into PKCE; existing
+  apps need the one-time opt-in. The browser no longer says “Signed in” when
+  the token exchange fails.
+
 - **A pasted image could brick the composer for good** — bracketed paste hands
   the bytes through as runes, the textarea accepted them, and drafts persist to
   `~/.config/slack-tui/state.json` on quit, so ~5,600 runes of mangled PNG

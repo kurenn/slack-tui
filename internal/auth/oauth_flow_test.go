@@ -5,12 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/kurenn/slack-tui/internal/config"
 )
@@ -46,15 +49,14 @@ func fxPointAccessURL(t *testing.T, u string) {
 // callback with the given overrides layered on top of the real state — e.g.
 // {"code": {"X"}} for a normal consent, {"error": {"access_denied"}} for a
 // denial, or {"state": {"WRONG"}} to simulate a forged/replayed callback.
-// Called synchronously from a stubbed browserOpen, in the same goroutine
-// Login runs in: the callback handler answers over an independent listener
-// goroutine, so this does not deadlock, and the resCh send inside it always
-// happens-before Login's blocking select observes it.
+// The stub runs this asynchronously so Login can exchange the code before
+// the callback responds.
 func fxSimulateBrowser(t *testing.T, authURL string, overrides url.Values) {
 	t.Helper()
 	parsed, err := url.Parse(authURL)
 	if err != nil {
-		t.Fatalf("parse authorize URL: %v", err)
+		t.Errorf("parse authorize URL: %v", err)
+		return
 	}
 	q := parsed.Query()
 	redirect := q.Get("redirect_uri")
@@ -64,7 +66,8 @@ func fxSimulateBrowser(t *testing.T, authURL string, overrides url.Values) {
 	}
 	resp, err := http.Get(redirect + "?" + cb.Encode())
 	if err != nil {
-		t.Fatalf("simulated browser GET %s: %v", redirect, err)
+		t.Errorf("simulated browser GET %s: %v", redirect, err)
+		return
 	}
 	resp.Body.Close()
 }
@@ -75,11 +78,19 @@ func fxSimulateBrowser(t *testing.T, authURL string, overrides url.Values) {
 func fxStubBrowser(t *testing.T, overrides url.Values) {
 	t.Helper()
 	prev := browserOpen
+	var wg sync.WaitGroup
 	browserOpen = func(u string) error {
-		fxSimulateBrowser(t, u, overrides)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fxSimulateBrowser(t, u, overrides)
+		}()
 		return nil
 	}
-	t.Cleanup(func() { browserOpen = prev })
+	t.Cleanup(func() {
+		wg.Wait()
+		browserOpen = prev
+	})
 }
 
 // TestLoginFullPKCEFlow drives Login end-to-end against a fake Slack: a real
@@ -308,5 +319,97 @@ func TestListenLoopbackPortExhaustion(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), fmt.Sprintf("%d", portFirst)) {
 		t.Errorf("error should name the port range, got %q", err.Error())
+	}
+}
+
+func TestLoginCallbackPageAndDuplicates(t *testing.T) {
+	for _, tc := range []struct {
+		name, response, want string
+		fail                 bool
+	}{
+		{"success", `{"ok":true,"authed_user":{"access_token":"user"}}`, "Signed in", false},
+		{"failure", `{"ok":false,"error":"invalid_code"}`, "Sign-in failed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			srv := fxAccessServer(t, func(url.Values) (int, string) {
+				close(entered)
+				<-release
+				return http.StatusOK, tc.response
+			})
+			fxPointAccessURL(t, srv.URL)
+			prev := browserOpen
+			defer func() { browserOpen = prev }()
+			bodies := make(chan string, 2)
+			client := &http.Client{Timeout: 3 * time.Second}
+			browserOpen = func(u string) error {
+				parsed, err := url.Parse(u)
+				if err != nil {
+					return err
+				}
+				q := parsed.Query()
+				callback := q.Get("redirect_uri") + "?" + url.Values{"state": {q.Get("state")}, "code": {"code"}}.Encode()
+				get := func() {
+					resp, err := client.Get(callback)
+					if err != nil {
+						bodies <- "request failed: " + err.Error()
+						return
+					}
+					defer resp.Body.Close()
+					body, err := io.ReadAll(resp.Body)
+					if err != nil {
+						bodies <- "read failed: " + err.Error()
+						return
+					}
+					bodies <- string(body)
+				}
+				go get()
+				go func() {
+					<-entered
+					go get()
+					time.Sleep(100 * time.Millisecond)
+					close(release)
+				}()
+				return nil
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_, _, err := Login(ctx, config.OAuthCreds{ClientID: "CID"}, nil)
+			if (err != nil) != tc.fail {
+				t.Errorf("Login error = %v, failure = %v", err, tc.fail)
+			}
+			for i := 0; i < 2; i++ {
+				select {
+				case body := <-bodies:
+					if !strings.Contains(body, tc.want) || (tc.fail && strings.Contains(body, "Signed in")) || strings.Contains(body, "invalid_code") {
+						t.Errorf("callback body = %q, want %q without error details", body, tc.want)
+					}
+				case <-time.After(4 * time.Second):
+					t.Error("callback request hung")
+				}
+			}
+		})
+	}
+}
+
+func TestExchangeBadClientSecretGuidance(t *testing.T) {
+	for _, code := range []string{"bad_client_secret", "invalid_code"} {
+		t.Run(code, func(t *testing.T) {
+			srv := fxAccessServer(t, func(url.Values) (int, string) {
+				return http.StatusOK, `{"ok":false,"error":"` + code + `"}`
+			})
+			fxPointAccessURL(t, srv.URL)
+			_, _, err := Exchange(context.Background(), config.OAuthCreds{ClientID: "CID"}, "C", "V", "R")
+			if err == nil || !strings.Contains(err.Error(), code) {
+				t.Fatalf("error = %v, want %s", err, code)
+			}
+			if code == "bad_client_secret" && !strings.Contains(err.Error(), "OAuth & Permissions") {
+				t.Errorf("missing guidance: %v", err)
+			}
+			if code == "invalid_code" && strings.Contains(err.Error(), "PKCE") {
+				t.Errorf("unexpected PKCE guidance: %v", err)
+			}
+		})
 	}
 }

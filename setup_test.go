@@ -111,3 +111,59 @@ func TestWriteManifestFallback(t *testing.T) {
 		t.Error("written manifest content does not match the embedded manifest byte-for-byte")
 	}
 }
+
+func TestManifestsEnablePKCE(t *testing.T) {
+	checkJSON := func(label, text string) {
+		t.Helper()
+		var m struct {
+			OAuthConfig struct {
+				PKCEEnabled bool `json:"pkce_enabled"`
+			} `json:"oauth_config"`
+		}
+		if err := json.Unmarshal([]byte(text), &m); err != nil {
+			t.Fatalf("%s: invalid JSON: %v", label, err)
+		}
+		if !m.OAuthConfig.PKCEEnabled {
+			t.Errorf("%s: oauth_config.pkce_enabled must be true", label)
+		}
+	}
+	checkJSON("embedded manifest", manifest)
+	yaml, err := os.ReadFile("slack-app-manifest.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	inOAuth := false
+	for _, line := range strings.Split(string(yaml), "\n") {
+		if line == "oauth_config:" {
+			inOAuth = true
+			continue
+		}
+		if line != "" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "#") {
+			inOAuth = false
+		}
+		if inOAuth && strings.TrimSpace(line) == "pkce_enabled: true" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("YAML oauth_config.pkce_enabled must be true on a non-comment line")
+	}
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, ok := strings.Cut(string(readme), "<summary><b>App manifest (JSON)</b>")
+	if !ok {
+		t.Fatal("README manifest block missing")
+	}
+	_, block, ok = strings.Cut(block, "```json\n")
+	if !ok {
+		t.Fatal("README JSON fence missing")
+	}
+	block, _, ok = strings.Cut(block, "\n```")
+	if !ok {
+		t.Fatal("README JSON closing fence missing")
+	}
+	checkJSON("README manifest", block)
+}

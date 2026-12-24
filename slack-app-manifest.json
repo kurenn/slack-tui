@@ -11,6 +11,7 @@
     }
   },
   "oauth_config": {
+    "pkce_enabled": true,
     "redirect_urls": [
       "http://localhost:9899/callback",
       "http://localhost:9900/callback",

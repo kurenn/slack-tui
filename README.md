@@ -87,6 +87,8 @@ There's **no client secret** anywhere in this. Sign-in uses
 proved with a one-time verifier generated on your machine, so the only thing
 stored is a public client ID. Slack in fact *requires* PKCE here — a loopback
 redirect is a "non-web URI" and it refuses the sign-in without it.
+The manifest turns PKCE on for your own app; this is a one-way switch. Apps
+created with an earlier version need a one-time PKCE opt-in.
 
 The browser redirect lands on `http://localhost:9899/callback` (or the next free
 port up to `9903`), so the token never leaves your machine. Tokens live in
@@ -104,7 +106,8 @@ within 30 minutes of expiry, at launch and again on its poll loop, so a session
 left running overnight keeps working. The refresh token is single-use and its
 replacement is written to disk before being used, so an interrupted refresh
 costs nothing worse than one `slack-tui login`. `slack-tui doctor` shows the
-time remaining. A hand-pasted `xoxp-…` token doesn't expire and is never
+time remaining. The refresh token lasts 30 days, so after a longer break you
+need to sign in again. A hand-pasted `xoxp-…` token doesn't expire and is never
 refreshed.
 
 </details>
@@ -154,6 +157,7 @@ Prefer to do it by hand, or want to see what `setup` does?
     }
   },
   "oauth_config": {
+    "pkce_enabled": true,
     "redirect_urls": [
       "http://localhost:9899/callback",
       "http://localhost:9900/callback",

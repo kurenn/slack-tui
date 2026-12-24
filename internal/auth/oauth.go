@@ -3,12 +3,8 @@
 // tokens. The app-level token (xapp) for Socket Mode is NOT issued by OAuth —
 // it's a static token from the app's admin page.
 //
-// The flow is always PKCE, for every app. Slack classifies a loopback redirect
-// as a "non-web URI" and rejects it outright without a code_challenge — "Must
-// use PKCE to redirect to a non-web URI" — so a client secret buys nothing
-// here; there is no confidential variant to fall back to. Verified against a
-// live app with the pkce_enabled setting still off, so the wire protocol is
-// what matters, not the app toggle.
+// The flow is always PKCE, with no client secret. The Slack app must opt into
+// PKCE so Slack treats its loopback redirect as a desktop redirect.
 //
 // The same rule bars bot scopes: "Bot scopes are not allowed when redirecting
 // to a non-web URI." No xoxb token can be issued through this flow by any app,
@@ -31,6 +27,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kurenn/slack-tui/internal/config"
@@ -162,24 +159,51 @@ func Login(ctx context.Context, creds config.OAuthCreds, onURL func(string)) (co
 		err  error
 	}
 	resCh := make(chan result, 1)
+	finished := make(chan struct{})
+	succeeded := false
+	var first sync.Once
 	mux := http.NewServeMux()
 	mux.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		var res result
+		var immediate string
 		switch {
 		case q.Get("error") != "":
-			page(w, "Authorization was denied.")
-			resCh <- result{err: fmt.Errorf("authorization denied: %s", q.Get("error"))}
+			res.err = fmt.Errorf("authorization denied: %s", q.Get("error"))
+			immediate = "Authorization was denied."
 		case q.Get("state") != state:
-			page(w, "State mismatch — please retry.")
-			resCh <- result{err: fmt.Errorf("oauth state mismatch")}
+			res.err = fmt.Errorf("oauth state mismatch")
+			immediate = "State mismatch — please retry."
 		default:
-			page(w, "Signed in. You can close this tab and return to the terminal.")
-			resCh <- result{code: q.Get("code")}
+			res.code = q.Get("code")
+		}
+		won := false
+		first.Do(func() {
+			won = true
+			select {
+			case resCh <- res:
+			default:
+			}
+		})
+		if won && immediate != "" {
+			page(w, immediate)
+			return
+		}
+		select {
+		case <-finished:
+			if succeeded {
+				page(w, "Signed in. You can close this tab and return to the terminal.")
+			} else {
+				page(w, "Sign-in failed. Return to slack-tui for the details.")
+			}
+		case <-r.Context().Done():
 		}
 	})
 	srv := &http.Server{Handler: mux}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Shutdown(context.Background())
+	// Release handlers before Shutdown waits for them.
+	defer close(finished)
 
 	authURL := AuthorizeURL(creds.ClientID, state, challenge, redirect)
 	if onURL != nil {
@@ -194,7 +218,9 @@ func Login(ctx context.Context, creds config.OAuthCreds, onURL func(string)) (co
 		if res.err != nil {
 			return config.Tokens{}, Team{}, res.err
 		}
-		return Exchange(ctx, creds, res.code, verif, redirect)
+		toks, team, err := Exchange(ctx, creds, res.code, verif, redirect)
+		succeeded = err == nil
+		return toks, team, err
 	}
 }
 
@@ -236,10 +262,8 @@ type accessResponse struct {
 	Team        Team   `json:"team"`
 	AuthedUser  struct {
 		AccessToken string `json:"access_token"` // user token (xoxp)
-		// Present only when Slack issues a rotating token. Enabling PKCE caps
-		// refresh tokens at 30 days, and forces rotation outright for custom
-		// URI schemes — loopback redirects with rotation off should stay
-		// non-expiring, but Slack decides, so we record what we were handed.
+		// Present when Slack issues a rotating token; PKCE refresh tokens
+		// expire after 30 days.
 		RefreshToken string `json:"refresh_token"`
 		ExpiresIn    int64  `json:"expires_in"` // seconds
 	} `json:"authed_user"`
@@ -251,6 +275,9 @@ func parseAccess(r io.Reader) (config.Tokens, Team, error) {
 		return config.Tokens{}, Team{}, err
 	}
 	if !out.OK {
+		if out.Error == "bad_client_secret" {
+			return config.Tokens{}, Team{}, fmt.Errorf("oauth: bad_client_secret — this Slack app has PKCE turned off. Turn it on at api.slack.com/apps → your app → OAuth & Permissions, then sign in again")
+		}
 		return config.Tokens{}, Team{}, fmt.Errorf("oauth: %s", out.Error)
 	}
 	if out.AuthedUser.AccessToken == "" {

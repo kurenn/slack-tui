@@ -635,3 +635,27 @@ func TestOnboardingInitReturnsTick(t *testing.T) {
 		t.Errorf("Init's command should yield tickMsg, got %T", cmd())
 	}
 }
+
+func TestOAuthLongErrorFitsScreen(t *testing.T) {
+	const message = "oauth: bad_client_secret — this Slack app has PKCE turned off. Turn it on at api.slack.com/apps → your app → OAuth & Permissions, then sign in again"
+	for _, size := range []struct{ w, h int }{{100, 30}, {80, 24}, {54, 18}} {
+		t.Run(fmt.Sprintf("%dx%d", size.w, size.h), func(t *testing.T) {
+			m, _ := WithSize(New(), size.w, size.h).startOAuth(config.OAuthCreds{ClientID: "CID"})
+			m.oauth.fastForward()
+			next, _ := m.Update(oauthDoneMsg{err: fmt.Errorf("%s", message)})
+			m = next
+			view := ansi.Strip(m.View())
+			for _, line := range strings.Split(view, "\n") {
+				if lipgloss.Width(line) > size.w {
+					t.Errorf("line exceeds width %d: %q", size.w, line)
+				}
+			}
+			collapsed := strings.Join(strings.Fields(view), " ")
+			for _, want := range []string{"sign in again", "Paste a token” instead"} {
+				if !strings.Contains(collapsed, want) {
+					t.Errorf("missing %q in screen:\n%s", want, view)
+				}
+			}
+		})
+	}
+}

@@ -168,8 +168,8 @@ func (m Model) stage(p theme.Palette) string {
 		switch {
 		case m.oauthErr != "":
 			body = lipgloss.JoinVertical(lipgloss.Left, body, "",
-				lipgloss.NewStyle().Foreground(p.Red).Render("✗ sign-in failed: "+m.oauthErr),
-				lipgloss.NewStyle().Foreground(p.Dim2).Render("press any key to go back · or choose “Paste a token” instead"))
+				lipgloss.NewStyle().Foreground(p.Red).Width(m.bootContentW()).Render("✗ sign-in failed: "+m.oauthErr),
+				lipgloss.NewStyle().Foreground(p.Dim2).Width(m.bootContentW()).Render("press any key to go back · or choose “Paste a token” instead"))
 		case m.oauthRunning:
 			body = lipgloss.JoinVertical(lipgloss.Left, body, "",
 				lipgloss.NewStyle().Foreground(p.Dim2).Render("approve access in your browser · esc to cancel"))

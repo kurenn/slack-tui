@@ -244,10 +244,6 @@ func New() Model {
 		if st.Drafts != nil {
 			m.drafts = st.Drafts
 		}
-		// Drafts saved before the binary-paste guard existed may still hold raw
-		// image bytes; strip those now so the composer restore below reads a
-		// clean map.
-		dropBinaryDrafts(m.drafts)
 		m.recent = st.Recent
 		if st.Hidden != nil {
 			m.hidden = st.Hidden
@@ -1516,6 +1512,11 @@ func (m Model) normalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 
 	case "c": // cc clears the composer (the only way out of a draft you can't hand-delete)
+		// Not from the sidebar: you aren't looking at the composer there, and
+		// there is no undo.
+		if m.focus == focusSidebar {
+			return m, nil
+		}
 		if !m.cPending.IsZero() && time.Since(m.cPending) < 500*time.Millisecond {
 			m.cPending = time.Time{}
 			m.clearDraft()

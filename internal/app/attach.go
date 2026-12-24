@@ -41,16 +41,6 @@ func looksBinary(runes []rune) bool {
 	return ctrl*20 > len(runes) // >5%
 }
 
-// dropBinaryDrafts removes drafts poisoned by pre-guard binary pastes: the
-// composer restored them from state.json on every launch, with no way out.
-func dropBinaryDrafts(drafts map[string]string) {
-	for id, d := range drafts {
-		if looksBinary([]rune(d)) {
-			delete(drafts, id)
-		}
-	}
-}
-
 // parseDroppedPaths extracts existing local file paths from text a terminal inserted
 // for a file drop (or a typed path). Handles quoting, backslash-escaped spaces,
 // file:// URLs, ~ expansion, and multiple space-separated paths.

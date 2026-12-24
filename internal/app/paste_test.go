@@ -7,6 +7,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/kurenn/slack-tui/internal/config"
 )
 
 func pasteKey(s string) tea.KeyMsg {
@@ -146,22 +148,6 @@ func TestLooksBinary(t *testing.T) {
 	}
 }
 
-// TestDropBinaryDrafts: a draft poisoned by a pre-guard binary paste is
-// stripped from the persisted map; a clean draft is left alone.
-func TestDropBinaryDrafts(t *testing.T) {
-	drafts := map[string]string{
-		"general": "just a normal note to self",
-		"random":  "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x01\x00",
-	}
-	dropBinaryDrafts(drafts)
-	if _, ok := drafts["random"]; ok {
-		t.Error("the PNG-garbage draft should have been dropped")
-	}
-	if got := drafts["general"]; got != "just a normal note to self" {
-		t.Errorf("the clean draft should be untouched, got %q", got)
-	}
-}
-
 // TestPasteBinaryRejectedInOverlay: the binary-paste guard is hoisted above
 // every overlay dispatch in Update — this is the regression test for that
 // hoist. Find stands in for all overlays; they share the one guard.
@@ -217,6 +203,73 @@ func TestClearDraftThread(t *testing.T) {
 	}
 	if got := m.drafts[m.activeID]; got != "don't touch me either" {
 		t.Errorf("cc in the thread must not touch the persisted draft, got %q", got)
+	}
+}
+
+// TestClearDraftIgnoredFromSidebar: with the sidebar focused the composer
+// isn't what you're looking at and there is no undo, so cc must do nothing.
+func TestClearDraftIgnoredFromSidebar(t *testing.T) {
+	m := newSized()
+	m.draft.SetValue("half-written")
+	m.drafts[m.activeID] = "half-written"
+
+	m = Key(m, "h")
+	if m.focus != focusSidebar {
+		t.Fatalf("h should focus the sidebar, focus = %q", m.focus)
+	}
+	m = Key(m, "c")
+	m = Key(m, "c")
+	if got := m.draft.Value(); got != "half-written" {
+		t.Errorf("cc from the sidebar must not clear the composer, got %q", got)
+	}
+	if got := m.drafts[m.activeID]; got != "half-written" {
+		t.Errorf("cc from the sidebar must not touch the saved draft, got %q", got)
+	}
+
+	m = Key(m, "l")
+	if m.focus != focusMessages {
+		t.Fatalf("l should focus the messages pane, focus = %q", m.focus)
+	}
+	m = Key(m, "c")
+	m = Key(m, "c")
+	if got := m.draft.Value(); got != "" {
+		t.Errorf("cc from the messages pane should clear the composer, got %q", got)
+	}
+	if got, ok := m.drafts[m.activeID]; ok {
+		t.Errorf("cc from the messages pane should forget the saved draft, got %q", got)
+	}
+}
+
+// TestMangledDraftSurvivesLoadAndClears: anyone already stuck has a draft the
+// textarea sanitized before it was saved — no control runes left to detect it
+// by. It loads back as-is, and cc is the way out.
+func TestMangledDraftSurvivesLoadAndClears(t *testing.T) {
+	isolateConfigDir(t)
+
+	// Feed the textarea directly, bypassing the guard as the old code did.
+	m := Key(newSized(), "i")
+	png := "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x01\x00\x00\x00\x01\x00\x08\x06\x00\x00\x00"
+	m.draft, _ = m.draft.Update(pasteKey(png))
+	drafts := m.stateSnapshot().Drafts
+	mangled := drafts[m.activeID]
+	if mangled == "" {
+		t.Fatal("the sanitized paste should leave a non-empty draft")
+	}
+	if err := config.SaveState(config.State{Drafts: drafts}); err != nil {
+		t.Fatalf("save state: %v", err)
+	}
+
+	m = WithSize(New(), 100, 30)
+	if got := m.draft.Value(); got != mangled {
+		t.Fatalf("composer after load = %q, want %q", got, mangled)
+	}
+	m = Key(m, "c")
+	m = Key(m, "c")
+	if got := m.draft.Value(); got != "" {
+		t.Errorf("cc should clear the mangled draft, got %q", got)
+	}
+	if got, ok := m.stateSnapshot().Drafts[m.activeID]; ok {
+		t.Errorf("cc should drop the persisted draft, got %q", got)
 	}
 }
 

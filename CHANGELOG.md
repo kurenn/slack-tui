@@ -12,9 +12,9 @@ macOS/Linux/Windows plus a Homebrew formula via goreleaser.
   Binary pastes (any NUL, or >5% control runes) are now rejected with an error
   flash instead of being typed anywhere — composer, thread composer, and every
   overlay prompt (find, palette, attach, status message, channel picker).
-  Drafts already poisoned in `state.json` are dropped at startup, healing
-  anyone already stuck. And `cc`, mirroring `dd`, clears the composer and
-  forgets its saved draft — the escape hatch that was missing.
+  Anyone already stuck can press Esc and then `cc` to clear it: `cc`,
+  mirroring `dd`, clears the composer and forgets its saved draft — the escape
+  hatch that was missing. It works from the message and thread panes.
 
 ## v0.6.1
 
